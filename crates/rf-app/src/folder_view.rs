@@ -1219,6 +1219,12 @@ impl FolderView {
             let Some(&ei) = self.visible.get(vi) else { break };
             let e = &self.entries[ei as usize];
             let selected = self.selected.contains(&ei);
+            // its column is still open next door, though it isn't selected
+            let on_path = !selected
+                && self.col_keep.as_ref().is_some_and(|(cur, chain)| {
+                    let next = chain.iter().position(|d| d == cur).and_then(|i| chain.get(i + 1));
+                    next.is_some() && self.path_of(ei).as_ref() == next
+                });
             let cat = icons::category(e);
             let shell_icon = self.parent_of(ei).map(|d| d.to_path_buf()).and_then(|d| self.images.update(cx, |c, cx| c.icon(&d, e, cx)));
             let is_dir = e.is_dir();
@@ -1234,6 +1240,7 @@ impl FolderView {
                     .relative()
                     .when(selected, |d| d.bg(p.selection).child(theme::selection_pill(&p)))
                     .when(!selected, |d| d.hover(|s| s.bg(p.hover)))
+                    .when(on_path, |d| d.bg(p.hover).font_weight(FontWeight::MEDIUM))
                     .child(match &shell_icon {
                         Some(im) => img(im.clone()).size(px(16.)).flex_shrink_0().into_any_element(),
                         None => Icon::new(icons::icon_for(cat)).size(px(16.)).text_color(theme::kind_color(cat, p.dark)).into_any_element(),
@@ -1259,6 +1266,13 @@ impl FolderView {
         let next_dir = self.cursor_entry().filter(|&ei| self.entries[ei as usize].is_dir()).and_then(|ei| self.path_of(ei));
         // the columns kept from before a right click, while its folder is the listed one
         if self.col_keep.as_ref().is_some_and(|(d, _)| d != &cur) {
+            self.col_keep = None;
+        }
+        // or once something else is selected there
+        if self.col_keep.as_ref().is_some_and(|(_, chain)| {
+            let after = chain.iter().position(|d| d == &cur).and_then(|i| chain.get(i + 1));
+            self.cursor_entry().is_some() && next_dir.as_ref() != after
+        }) {
             self.col_keep = None;
         }
         let keep = self.col_keep.as_ref().and_then(|(_, chain)| chain.iter().position(|d| d == &cur).map(|i| (chain.clone(), i)));
@@ -1953,10 +1967,8 @@ impl FolderView {
         self.side_pick = None;
         self.select_first_in = None;
         self.menu_after_load = Some((dir.clone(), name.is_none(), window.window_handle()));
-        // on empty space the folder of the next column stays selected, so it stays open
         let chain = self.col_shown.clone();
-        let on_path = chain.iter().position(|d| d == &dir).and_then(|i| chain.get(i + 1)).and_then(|d| d.file_name());
-        self.reselect = name.or_else(|| on_path.map(|n| n.to_string_lossy().into_owned()));
+        self.reselect = name;
         self.col_carry = self.col_scrolls.get(&dir).map(|h| h.0.borrow().base_handle.offset().y);
         self.col_keep = Some((dir.clone(), chain));
         self.navigate(Location::Path(dir), cx);
@@ -1973,6 +1985,10 @@ impl FolderView {
         if let Some(y) = self.col_carry.take() {
             let list = self.scroll.0.borrow().base_handle.clone();
             list.set_offset(point(list.offset().x, y));
+        }
+        if background {
+            // the folder's own menu acts on the folder
+            self.selected.clear();
         }
         let view = cx.entity();
         cx.defer(move |cx| {
@@ -4899,6 +4915,10 @@ impl FolderView {
                             if this.side_double(ev.click_count, cx) {
                                 return;
                             }
+                            // a left click on empty space closes what's right, as ever
+                            if this.col_keep.take().is_some() {
+                                cx.notify();
+                            }
                             // Settings → "Double-click an empty area to go up"
                             if ev.click_count == 2 && cx.global::<crate::settings::Settings>().double_click_up {
                                 this.up(cx);
@@ -4915,6 +4935,10 @@ impl FolderView {
                         MouseButton::Right,
                         cx.listener(|this, _: &MouseDownEvent, window, cx| {
                             window.focus(&this.focus, cx);
+                            // the columns right of this one stay, though nothing is selected
+                            if this.view_mode == ViewMode::Columns {
+                                this.col_keep = this.current_dir().map(|d| (d, this.col_shown.clone()));
+                            }
                             this.selected.clear();
                             cx.notify();
                             this.show_context_menu(true, window, cx);
