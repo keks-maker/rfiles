@@ -1148,6 +1148,16 @@ impl FolderView {
         }
     }
 
+    /// Of the columns kept in place, lets go of those right of the listed folder's. True if
+    /// there were any.
+    fn close_kept_columns(&mut self) -> bool {
+        let Some((dir, chain)) = &mut self.col_keep else { return false };
+        let Some(i) = chain.iter().position(|d| d == dir) else { return false };
+        let had = chain.len() > i + 1;
+        chain.truncate(i + 1);
+        had
+    }
+
     fn miller_width(&self, dir: &std::path::Path) -> f32 {
         self.miller_widths.get(dir).copied().unwrap_or(f32::from(COL_W))
     }
@@ -1271,12 +1281,14 @@ impl FolderView {
         if self.col_keep.as_ref().is_some_and(|(d, _)| d != &cur) {
             self.col_keep = None;
         }
-        // or once something else is selected there
-        if self.col_keep.as_ref().is_some_and(|(_, chain)| {
+        // once something else is selected there, what was right of it is gone for good;
+        // the columns to the left stay where they are
+        let next_is_other = self.col_keep.as_ref().is_some_and(|(_, chain)| {
             let after = chain.iter().position(|d| d == &cur).and_then(|i| chain.get(i + 1));
             self.cursor_entry().is_some() && next_dir.as_ref() != after
-        }) {
-            self.col_keep = None;
+        });
+        if next_is_other {
+            self.close_kept_columns();
         }
         let keep = self.col_keep.as_ref().and_then(|(_, chain)| chain.iter().position(|d| d == &cur).map(|i| (chain.clone(), i)));
         // Left of the current column: up to two ancestors (or those kept), each highlighting
@@ -4932,7 +4944,7 @@ impl FolderView {
                                 return;
                             }
                             // a left click on empty space closes what's right, as ever
-                            if this.col_keep.take().is_some() {
+                            if this.close_kept_columns() {
                                 cx.notify();
                             }
                             // Settings → "Double-click an empty area to go up"
