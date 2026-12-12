@@ -648,6 +648,9 @@ pub struct FolderView {
     /// The last click in a side column (the file it picked, if one): a second click of a double
     /// click lands on whatever moved under the pointer, so it is answered from here.
     side_pick: Option<(Option<PathBuf>, Instant)>,
+    /// A right click in a side column: the menu to open once that column's folder is the
+    /// listed one (`true`: the folder's own menu).
+    menu_after_load: Option<(PathBuf, bool, AnyWindowHandle)>,
     /// Start inline rename on `reselect` once it appears (new folder flow).
     rename_after_load: bool,
     /// Items that just arrived (a paste): selected as they show up in the list, until all are
@@ -817,6 +820,7 @@ impl FolderView {
             reselect: None,
             select_first_in: None,
             side_pick: None,
+            menu_after_load: None,
             rename_after_load: false,
             reselect_many: None,
             pending_rename: false,
@@ -1845,6 +1849,31 @@ impl FolderView {
         }
     }
 
+    /// A right click in a side column of the Columns view, on `name` or on empty space: that
+    /// column's folder becomes the listed one, with the item selected, and its menu opens.
+    fn menu_in_column(&mut self, dir: PathBuf, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.side_pick = None;
+        self.select_first_in = None;
+        self.menu_after_load = Some((dir.clone(), name.is_none(), window.window_handle()));
+        self.reselect = name;
+        self.navigate(Location::Path(dir), cx);
+    }
+
+    /// Opens the menu a right click in a side column asked for. After the update in hand: the
+    /// menu needs the window.
+    fn show_pending_menu(&mut self, cx: &mut Context<Self>) {
+        let Some((dir, background, window)) = self.menu_after_load.take() else { return };
+        // gone somewhere else meanwhile, or the item is no longer there
+        if self.location().path() != Some(dir.as_path()) || (!background && self.selected.is_empty()) {
+            return;
+        }
+        let view = cx.entity();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| view.update(cx, |v, cx| v.show_context_menu(background, window, cx)));
+        });
+    }
+
     fn apply_reselect(&mut self, cx: &mut Context<Self>) {
         if let Some((names, until)) = self.reselect_many.take() {
             let want: HashSet<&str> = names.iter().map(String::as_str).collect();
@@ -1886,7 +1915,7 @@ impl FolderView {
             self.select_only(0);
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
-        let _ = cx;
+        self.show_pending_menu(cx);
     }
 
     fn apply_soft(&mut self, msgs: Vec<Msg>, cx: &mut Context<Self>) {
@@ -5262,6 +5291,7 @@ fn static_column(
     p: &Palette,
     view: Entity<FolderView>,
 ) -> impl IntoElement {
+    let (menu_view, menu_dir) = (view.clone(), dir.clone());
     let body: AnyElement = match list {
         None => div().p_3().text_xs().text_color(p.text_tertiary).child(t!("Loading…")).into_any_element(),
         Some(list) if list.is_empty() => div().p_3().text_xs().text_color(p.text_tertiary).child(t!("Empty")).into_any_element(),
@@ -5291,7 +5321,13 @@ fn static_column(
                             // or the press reaches the view's empty-area handler, which drops the
                             // selection: the column to the right goes away and the click is lost
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_down(MouseButton::Right, {
+                                let (view, dir, name) = (view.clone(), dir.clone(), e.name.to_string());
+                                move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    view.update(cx, |v, cx| v.menu_in_column(dir.clone(), Some(name.clone()), window, cx));
+                                }
+                            })
                             .when(on, |d| d.bg(pal.hover).font_weight(FontWeight::MEDIUM))
                             .when(!on, |d| d.hover(|s| s.bg(pal.hover)).text_color(pal.text_secondary))
                             .child(match &shell_icon {
@@ -5314,7 +5350,18 @@ fn static_column(
             .into_any_element()
         }
     };
-    div().w(COL_W).flex_shrink_0().h_full().border_r_1().border_color(p.divider).child(body)
+    div()
+        .w(COL_W)
+        .flex_shrink_0()
+        .h_full()
+        .border_r_1()
+        .border_color(p.divider)
+        // empty space: that folder's own menu (New, Paste…), as in the current column
+        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+            cx.stop_propagation();
+            menu_view.update(cx, |v, cx| v.menu_in_column(menu_dir.clone(), None, window, cx));
+        })
+        .child(body)
 }
 
 const GRID_GAP: Pixels = px(4.);
