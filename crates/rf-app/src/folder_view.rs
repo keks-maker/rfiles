@@ -661,6 +661,8 @@ pub struct FolderView {
     col_keep: Option<(PathBuf, Vec<PathBuf>)>,
     /// How far down the clicked column was scrolled, for the list that takes its place.
     col_carry: Option<Pixels>,
+    /// A menu was open when the button now down was pressed: that press closes it.
+    press_closes_menu: bool,
     /// Start inline rename on `reselect` once it appears (new folder flow).
     rename_after_load: bool,
     /// Items that just arrived (a paste): selected as they show up in the list, until all are
@@ -838,6 +840,7 @@ impl FolderView {
             col_shown: Vec::new(),
             col_keep: None,
             col_carry: None,
+            press_closes_menu: false,
             rename_after_load: false,
             reselect_many: None,
             pending_rename: false,
@@ -4908,10 +4911,18 @@ impl FolderView {
                     .flex_1()
                     .flex()
                     .flex_col()
+                    // asked on the way down: the menu closes itself before the handlers below run
+                    .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.press_closes_menu = crate::fluent_menu::is_open(cx);
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                             window.focus(&this.focus, cx);
+                            // in the Columns view, closing a menu leaves the columns alone
+                            if this.press_closes_menu && this.view_mode == ViewMode::Columns {
+                                return;
+                            }
                             if this.side_double(ev.click_count, cx) {
                                 return;
                             }
