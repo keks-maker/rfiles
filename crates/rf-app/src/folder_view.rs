@@ -308,6 +308,9 @@ struct Cols {
 #[derive(Clone)]
 struct ColumnResize;
 struct ColumnGhost;
+/// Drag payload of the right edge of a column of the Columns view.
+#[derive(Clone)]
+struct MillerResize;
 /// The details list's sideways scrollbar thumb in the hand.
 struct SidewaysDrag;
 /// A details column header in the hand, to be put in another place (as Explorer moves a
@@ -694,6 +697,10 @@ pub struct FolderView {
     size_polling: bool,
     col_scroll: ScrollHandle,
     col_key: Option<(PathBuf, Option<PathBuf>)>,
+    /// Columns view: widths the user set, per folder (for this session).
+    miller_widths: std::collections::HashMap<PathBuf, f32>,
+    /// The column edge in the hand: its folder, where the press was and the width then.
+    miller_drag: Option<(PathBuf, f32, f32)>,
     /// Per-ancestor-column scroll handles, and which (dir, highlighted child) we already scrolled to.
     col_scrolls: std::collections::HashMap<PathBuf, UniformListScrollHandle>,
     col_scrolled: HashSet<(PathBuf, String)>,
@@ -851,6 +858,8 @@ impl FolderView {
             size_polling: false,
             col_scroll: ScrollHandle::new(),
             col_key: None,
+            miller_widths: Default::default(),
+            miller_drag: None,
             col_scrolls: Default::default(),
             col_scrolled: HashSet::new(),
             _git_task: None,
@@ -1126,6 +1135,45 @@ impl FolderView {
         }
     }
 
+    fn miller_width(&self, dir: &std::path::Path) -> f32 {
+        self.miller_widths.get(dir).copied().unwrap_or(f32::from(COL_W))
+    }
+
+    /// A press on a column's right edge: the drag starts there, a double click fits the column
+    /// to its longest name.
+    fn miller_edge_down(&mut self, dir: PathBuf, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.click_count >= 2 {
+            self.miller_drag = None;
+            self.fit_miller_column(dir, window, cx);
+        } else {
+            let width = self.miller_width(&dir);
+            self.miller_drag = Some((dir, f32::from(ev.position.x), width));
+        }
+    }
+
+    fn fit_miller_column(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let names: Vec<String> = if self.current_dir().as_ref() == Some(&dir) {
+            self.visible.iter().take(5000).map(|&ei| self.entries[ei as usize].name.to_string()).collect()
+        } else {
+            self.column_cache.get(&dir).map(|l| l.iter().take(5000).map(|e| e.name.to_string()).collect()).unwrap_or_default()
+        };
+        if names.is_empty() {
+            return;
+        }
+        let size = px(f32::from(window.rem_size()) * 0.875);
+        let mut font = window.text_style().font();
+        // the highlighted row is drawn a little bolder
+        font.weight = FontWeight::MEDIUM;
+        let widest = names.into_iter().fold(0f32, |most, name| {
+            let run = TextRun { len: name.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
+            most.max(f32::from(window.text_system().shape_line(name.into(), size, &[run], None).width))
+        });
+        // around the name: the list's and the row's padding, the icon, the chevron, the gaps
+        // and the divider
+        self.miller_widths.insert(dir, (widest + 76.).ceil().clamp(MILLER_MIN, MILLER_MAX));
+        cx.notify();
+    }
+
     fn ensure_column(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         if self.column_cache.contains_key(&dir) || !self.column_pending.insert(dir.clone()) {
             return;
@@ -1222,7 +1270,17 @@ impl FolderView {
         }
 
         let entity = cx.entity();
-        let mut strip = h_flex().id("columns").size_full().overflow_x_scroll().track_scroll(&self.col_scroll);
+        let mut strip = h_flex()
+            .id("columns")
+            .size_full()
+            .overflow_x_scroll()
+            .track_scroll(&self.col_scroll)
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<MillerResize>, _, cx| {
+                let Some((dir, start_x, start_w)) = this.miller_drag.clone() else { return };
+                let width = (start_w + f32::from(e.event.position.x) - start_x).clamp(MILLER_MIN, MILLER_MAX);
+                this.miller_widths.insert(dir, width.round());
+                cx.notify();
+            }));
         for (k, (dir, on_path)) in ancestors.into_iter().enumerate() {
             let list = self.column_cache.get(&dir).cloned();
             let handle = self.col_scrolls.entry(dir.clone()).or_insert_with(UniformListScrollHandle::new).clone();
@@ -1234,7 +1292,8 @@ impl FolderView {
                     }
                 }
             }
-            strip = strip.child(static_column(("col-anc", k).into(), dir, list, Some(on_path), Some(handle), p, entity.clone()));
+            let width = self.miller_width(&dir);
+            strip = strip.child(static_column(("col-anc", k).into(), dir, width, list, Some(on_path), Some(handle), p, entity.clone()));
         }
         let count = self.visible.len();
         // nothing to list: why, where the rows would be
@@ -1249,7 +1308,7 @@ impl FolderView {
         });
         strip = strip.child(
             div()
-                .w(COL_W)
+                .w(px(self.miller_width(&cur)))
                 .flex_shrink_0()
                 .h_full()
                 .border_r_1()
@@ -1261,11 +1320,13 @@ impl FolderView {
                         .track_scroll(&self.scroll)
                         .size_full()
                         .p_1(),
-                ),
+                )
+                .child(miller_edge(cur.clone(), entity.clone())),
         );
         if let Some(nd) = next_dir {
             let list = self.column_cache.get(&nd).cloned();
-            strip = strip.child(static_column("col-next".into(), nd, list, None, None, p, entity));
+            let width = self.miller_width(&nd);
+            strip = strip.child(static_column("col-next".into(), nd, width, list, None, None, p, entity));
         }
         strip.into_any_element()
     }
@@ -5280,11 +5341,31 @@ fn shown_name(e: &Entry, show_ext: bool) -> String {
 }
 
 const COL_W: Pixels = px(250.);
+const MILLER_MIN: f32 = 150.;
+const MILLER_MAX: f32 = 600.;
 
 /// A read-only column (ancestor or next folder) in the columns view.
+/// The strip on a column's right edge that widens it: drag, or double-click to fit.
+fn miller_edge(dir: PathBuf, view: Entity<FolderView>) -> impl IntoElement {
+    div()
+        .id(ElementId::Name(format!("miller-edge:{}", dir.display()).into()))
+        .absolute()
+        .top_0()
+        .right_0()
+        .h_full()
+        .w(px(6.))
+        .cursor_col_resize()
+        .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
+            cx.stop_propagation();
+            view.update(cx, |v, cx| v.miller_edge_down(dir.clone(), ev, window, cx));
+        })
+        .on_drag(MillerResize, |_, _, _, cx| cx.new(|_| ColumnGhost))
+}
+
 fn static_column(
     id: ElementId,
     dir: PathBuf,
+    width: f32,
     list: Option<Arc<Vec<Entry>>>,
     highlight: Option<String>,
     scroll: Option<UniformListScrollHandle>,
@@ -5292,6 +5373,7 @@ fn static_column(
     view: Entity<FolderView>,
 ) -> impl IntoElement {
     let (menu_view, menu_dir) = (view.clone(), dir.clone());
+    let edge = miller_edge(dir.clone(), view.clone());
     let body: AnyElement = match list {
         None => div().p_3().text_xs().text_color(p.text_tertiary).child(t!("Loading…")).into_any_element(),
         Some(list) if list.is_empty() => div().p_3().text_xs().text_color(p.text_tertiary).child(t!("Empty")).into_any_element(),
@@ -5351,7 +5433,8 @@ fn static_column(
         }
     };
     div()
-        .w(COL_W)
+        .w(px(width))
+        .relative()
         .flex_shrink_0()
         .h_full()
         .border_r_1()
@@ -5362,6 +5445,7 @@ fn static_column(
             menu_view.update(cx, |v, cx| v.menu_in_column(menu_dir.clone(), None, window, cx));
         })
         .child(body)
+        .child(edge)
 }
 
 const GRID_GAP: Pixels = px(4.);
