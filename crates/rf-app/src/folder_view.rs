@@ -654,6 +654,13 @@ pub struct FolderView {
     /// A right click in a side column: the menu to open once that column's folder is the
     /// listed one (`true`: the folder's own menu).
     menu_after_load: Option<(PathBuf, bool, AnyWindowHandle)>,
+    /// Columns view: the folders of the columns as last drawn, left to right.
+    col_shown: Vec<PathBuf>,
+    /// The columns to stay as they are while this folder is the listed one: a right click
+    /// makes a column the current one, and nothing may move under the menu.
+    col_keep: Option<(PathBuf, Vec<PathBuf>)>,
+    /// How far down the clicked column was scrolled, for the list that takes its place.
+    col_carry: Option<Pixels>,
     /// Start inline rename on `reselect` once it appears (new folder flow).
     rename_after_load: bool,
     /// Items that just arrived (a paste): selected as they show up in the list, until all are
@@ -828,6 +835,9 @@ impl FolderView {
             select_first_in: None,
             side_pick: None,
             menu_after_load: None,
+            col_shown: Vec::new(),
+            col_keep: None,
+            col_carry: None,
             rename_after_load: false,
             reselect_many: None,
             pending_rename: false,
@@ -1246,27 +1256,51 @@ impl FolderView {
 
     fn render_columns(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(cur) = self.current_dir() else { return div().into_any_element() };
-        // Up to two ancestor columns, each highlighting the child on the current path.
-        let mut ancestors: Vec<(PathBuf, String)> = Vec::new();
-        let mut child = cur.clone();
-        for _ in 0..2 {
-            let Some(parent) = child.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()) else { break };
-            ancestors.push((parent.clone(), rf_core::history::display_name(&child)));
-            child = parent;
-        }
-        ancestors.reverse();
         let next_dir = self.cursor_entry().filter(|&ei| self.entries[ei as usize].is_dir()).and_then(|ei| self.path_of(ei));
-        for (d, _) in &ancestors {
-            self.ensure_column(d.clone(), cx);
+        // the columns kept from before a right click, while its folder is the listed one
+        if self.col_keep.as_ref().is_some_and(|(d, _)| d != &cur) {
+            self.col_keep = None;
         }
-        if let Some(n) = &next_dir {
-            self.ensure_column(n.clone(), cx);
+        let keep = self.col_keep.as_ref().and_then(|(_, chain)| chain.iter().position(|d| d == &cur).map(|i| (chain.clone(), i)));
+        // Left of the current column: up to two ancestors (or those kept), each highlighting
+        // the child on the current path. Right of it: the selected folder (or those kept).
+        let left: Vec<PathBuf> = match &keep {
+            Some((chain, i)) => chain[..*i].to_vec(),
+            None => {
+                let mut up: Vec<PathBuf> = cur
+                    .ancestors()
+                    .skip(1)
+                    .take(2)
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(|p| p.to_path_buf())
+                    .collect();
+                up.reverse();
+                up
+            }
+        };
+        let right: Vec<PathBuf> = match &keep {
+            // the kept ones, unless something else has been selected since
+            Some((chain, i))
+                if chain.get(i + 1).is_some_and(|d| next_dir.as_ref() == Some(d) || (next_dir.is_none() && self.cursor_entry().is_none())) =>
+            {
+                chain[i + 1..].to_vec()
+            }
+            _ => next_dir.iter().cloned().collect(),
+        };
+        self.col_shown = left.iter().chain(std::iter::once(&cur)).chain(right.iter()).cloned().collect();
+        let ancestors: Vec<(PathBuf, String)> = (0..left.len())
+            .map(|k| (left[k].clone(), rf_core::history::display_name(left.get(k + 1).unwrap_or(&cur))))
+            .collect();
+        for d in left.iter().chain(right.iter()) {
+            self.ensure_column(d.clone(), cx);
         }
         let key = (cur.clone(), next_dir.clone());
         if self.col_key.as_ref() != Some(&key) {
             self.col_key = Some(key);
-            let n_cols = ancestors.len() + 1 + usize::from(next_dir.is_some());
-            self.col_scroll.scroll_to_item(n_cols.saturating_sub(1));
+            // (kept columns don't move sideways either)
+            if keep.is_none() {
+                self.col_scroll.scroll_to_item(self.col_shown.len().saturating_sub(1));
+            }
         }
 
         let entity = cx.entity();
@@ -1323,10 +1357,12 @@ impl FolderView {
                 )
                 .child(miller_edge(cur.clone(), entity.clone())),
         );
-        if let Some(nd) = next_dir {
-            let list = self.column_cache.get(&nd).cloned();
-            let width = self.miller_width(&nd);
-            strip = strip.child(static_column("col-next".into(), nd, width, list, None, None, p, entity));
+        for (k, dir) in right.iter().enumerate() {
+            let list = self.column_cache.get(dir).cloned();
+            let width = self.miller_width(dir);
+            let handle = self.col_scrolls.entry(dir.clone()).or_insert_with(UniformListScrollHandle::new).clone();
+            let on_path = right.get(k + 1).map(|d| rf_core::history::display_name(d));
+            strip = strip.child(static_column(("col-next", k).into(), dir.clone(), width, list, on_path, Some(handle), p, entity.clone()));
         }
         strip.into_any_element()
     }
@@ -1917,7 +1953,12 @@ impl FolderView {
         self.side_pick = None;
         self.select_first_in = None;
         self.menu_after_load = Some((dir.clone(), name.is_none(), window.window_handle()));
-        self.reselect = name;
+        // on empty space the folder of the next column stays selected, so it stays open
+        let chain = self.col_shown.clone();
+        let on_path = chain.iter().position(|d| d == &dir).and_then(|i| chain.get(i + 1)).and_then(|d| d.file_name());
+        self.reselect = name.or_else(|| on_path.map(|n| n.to_string_lossy().into_owned()));
+        self.col_carry = self.col_scrolls.get(&dir).map(|h| h.0.borrow().base_handle.offset().y);
+        self.col_keep = Some((dir.clone(), chain));
         self.navigate(Location::Path(dir), cx);
     }
 
@@ -1928,6 +1969,10 @@ impl FolderView {
         // gone somewhere else meanwhile, or the item is no longer there
         if self.location().path() != Some(dir.as_path()) || (!background && self.selected.is_empty()) {
             return;
+        }
+        if let Some(y) = self.col_carry.take() {
+            let list = self.scroll.0.borrow().base_handle.clone();
+            list.set_offset(point(list.offset().x, y));
         }
         let view = cx.entity();
         cx.defer(move |cx| {
