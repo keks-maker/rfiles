@@ -1178,6 +1178,13 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.default_view = v,
             ),
         ),
+        card(
+            p,
+            L::Columns3,
+            t!("Columns start at the current folder"),
+            Some(t!("The parent folders stay to the left of it; scroll left to see them.")),
+            sw("col-from-folder", p, s.columns_from_folder, |s, v| s.columns_from_folder = v),
+        ),
         section(p, t!("Sort and group")),
         card(
             p,

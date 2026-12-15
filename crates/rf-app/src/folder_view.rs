@@ -1293,13 +1293,15 @@ impl FolderView {
         let keep = self.col_keep.as_ref().and_then(|(_, chain)| chain.iter().position(|d| d == &cur).map(|i| (chain.clone(), i)));
         // Left of the current column: up to two ancestors (or those kept), each highlighting
         // the child on the current path. Right of it: the selected folder (or those kept).
+        let from_folder = cx.global::<crate::settings::Settings>().columns_from_folder;
         let left: Vec<PathBuf> = match &keep {
             Some((chain, i)) => chain[..*i].to_vec(),
             None => {
                 let mut up: Vec<PathBuf> = cur
                     .ancestors()
                     .skip(1)
-                    .take(2)
+                    // "from the folder": every parent is there (scrolled out of view)
+                    .take(if from_folder { 32 } else { 2 })
                     .filter(|p| !p.as_os_str().is_empty())
                     .map(|p| p.to_path_buf())
                     .collect();
@@ -1323,12 +1325,18 @@ impl FolderView {
         for d in left.iter().chain(right.iter()) {
             self.ensure_column(d.clone(), cx);
         }
-        let key = (cur.clone(), next_dir.clone());
+        // "from the folder": only a new current folder moves the columns, so scrolling left to
+        // the parents stays where the user put it
+        let key = (cur.clone(), if from_folder { None } else { next_dir.clone() });
         if self.col_key.as_ref() != Some(&key) {
             self.col_key = Some(key);
             // (kept columns don't move sideways either)
             if keep.is_none() {
-                self.col_scroll.scroll_to_item(self.col_shown.len().saturating_sub(1));
+                if from_folder {
+                    self.col_scroll.scroll_to_top_of_item(left.len());
+                } else {
+                    self.col_scroll.scroll_to_item(self.col_shown.len().saturating_sub(1));
+                }
             }
         }
 

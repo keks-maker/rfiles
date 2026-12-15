@@ -5641,5 +5641,13 @@
  {
   "id": "399b3189",
   "en": "The incoming file is added under a name you type"
+ },
+ {
+  "id": "7090c6d5",
+  "en": "Columns start at the current folder"
+ },
+ {
+  "id": "8ca6fb2c",
+  "en": "The parent folders stay to the left of it; scroll left to see them."
  }
 ]

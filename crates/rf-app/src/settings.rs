@@ -272,6 +272,9 @@ pub struct Settings {
     /// UI language (`system` follows the Windows UI language).
     pub language: Lang,
     pub default_view: DefaultView,
+    /// Columns view: the current folder stands in the leftmost column; its parents are still
+    /// there, to the left, reached by scrolling.
+    pub columns_from_folder: bool,
     pub show_hidden: bool,
     pub preview_open: bool,
     pub sidebar_open: bool,
@@ -443,6 +446,7 @@ impl Default for Settings {
             theme: ThemePref::System,
             language: Lang::System,
             default_view: DefaultView::Adaptive,
+            columns_from_folder: false,
             show_hidden: false,
             preview_open: true,
             sidebar_open: true,
