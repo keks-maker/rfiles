@@ -1337,13 +1337,16 @@ impl FolderView {
         // "from the folder": only a new current folder moves the columns, so scrolling left to
         // the parents stays where the user put it. The column that holds the opened folder as a row goes to the left edge when a folder
         // is opened from outside the shown columns; going on inside them leaves the strip where
-        // it is (the last column is only brought into view).
+        // it is (the focused column is only brought fully into view, minimally).
         let mut a_idx = 0;
-        if !from_folder && self.col_anchor.take().is_some() {
+        if !from_folder {
             // switched off: drop the leftover offset and alignment, the old behaviour applies
+            // (an unfinished alignment would block scroll_to_item even without an anchor)
             self.col_align = 0;
-            self.col_scroll.set_offset(point(px(0.), px(0.)));
-            self.col_key = None;
+            if self.col_anchor.take().is_some() {
+                self.col_scroll.set_offset(point(px(0.), px(0.)));
+                self.col_key = None;
+            }
         }
         if from_folder && keep.is_none() {
             let found = self.col_anchor.as_ref().and_then(|a| left.iter().position(|d| d == a));
@@ -1362,14 +1365,28 @@ impl FolderView {
             }
         }
         let key = (cur.clone(), next_dir.clone());
-        // (while aligning, the key stays: the last column is brought into view afterwards;
-        // kept columns don't move sideways either)
-        if self.col_key.as_ref() != Some(&key) && (keep.is_some() || self.col_align == 0) {
+        // (while aligning, the key stays and is handled afterwards; kept columns don't move sideways)
+        // "from the folder": the focus is the current column, so only a new current folder moves
+        // the strip (left/right navigation); up/down changes only next_dir and never scrolls.
+        let key_changed = if from_folder { self.col_key.as_ref().map(|k| &k.0) != Some(&cur) } else { self.col_key.as_ref() != Some(&key) };
+        if key_changed && (keep.is_some() || self.col_align == 0) {
             self.col_key = Some(key);
             if keep.is_none() {
-                // "from the folder": only the opened folder's column is brought into view, not the preview behind it
-                let last = if from_folder { left.len() } else { self.col_shown.len().saturating_sub(1) };
-                self.col_scroll.scroll_to_item(last);
+                if from_folder {
+                    // the focused column is brought fully into view, as little as possible
+                    let w = f32::from(self.col_scroll.bounds().size.width);
+                    if w > 0.0 {
+                        let l: f32 = left.iter().map(|d| self.miller_width(d)).sum();
+                        let r = l + self.miller_width(&cur);
+                        let off = -f32::from(self.col_scroll.offset().x);
+                        let new = if l < off { l } else if r > off + w { r - w } else { off };
+                        if new != off {
+                            self.col_scroll.set_offset(point(px(-new), px(0.)));
+                        }
+                    }
+                } else {
+                    self.col_scroll.scroll_to_item(self.col_shown.len().saturating_sub(1));
+                }
             }
         }
 
@@ -1383,7 +1400,11 @@ impl FolderView {
             tail = (f32::from(self.col_scroll.bounds().size.width) - tail_w).max(0.0);
             if self.col_align > 0 {
                 // a few frames: the spacer needs the strip's size and a layout of its own
-                self.col_scroll.set_offset(point(px(-left_w), px(0.)));
+                // the focused column has priority over the anchor: if both don't fit, the anchor is cut at the left
+                let strip_w = f32::from(self.col_scroll.bounds().size.width);
+                let cur_right: f32 = left.iter().map(|d| self.miller_width(d)).sum::<f32>() + self.miller_width(&cur);
+                let off = if strip_w > 0.0 { left_w.max(cur_right - strip_w) } else { left_w };
+                self.col_scroll.set_offset(point(px(-off), px(0.)));
                 self.col_align -= 1;
                 cx.notify();
             }
