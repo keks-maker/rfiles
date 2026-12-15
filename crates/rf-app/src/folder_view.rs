@@ -706,6 +706,9 @@ pub struct FolderView {
     size_polling: bool,
     col_scroll: ScrollHandle,
     col_key: Option<(PathBuf, Option<PathBuf>)>,
+    /// Columns "from the folder": frames left in which the strip is put with the current folder
+    /// at its left edge (needs the strip's size, known from the frame before).
+    col_align: u8,
     /// Columns view: widths the user set, per folder (for this session).
     miller_widths: std::collections::HashMap<PathBuf, f32>,
     /// The column edge in the hand: its folder, where the press was and the width then.
@@ -871,6 +874,7 @@ impl FolderView {
             size_polling: false,
             col_scroll: ScrollHandle::new(),
             col_key: None,
+            col_align: 0,
             miller_widths: Default::default(),
             miller_drag: None,
             col_scrolls: Default::default(),
@@ -1333,13 +1337,28 @@ impl FolderView {
             // (kept columns don't move sideways either)
             if keep.is_none() {
                 if from_folder {
-                    self.col_scroll.scroll_to_top_of_item(left.len());
+                    self.col_align = 4;
                 } else {
                     self.col_scroll.scroll_to_item(self.col_shown.len().saturating_sub(1));
                 }
             }
         }
 
+        // "from the folder": the current folder's column goes to the strip's left edge. gpui
+        // can't scroll a child to the left edge, and without enough columns to its right the
+        // strip couldn't be scrolled that far: a spacer fills what the columns lack.
+        let mut tail = 0.0;
+        if from_folder && keep.is_none() {
+            let left_w: f32 = left.iter().map(|d| self.miller_width(d)).sum();
+            let tail_w: f32 = std::iter::once(&cur).chain(right.iter()).map(|d| self.miller_width(d)).sum();
+            tail = (f32::from(self.col_scroll.bounds().size.width) - tail_w).max(0.0);
+            if self.col_align > 0 {
+                // a few frames: the spacer needs the strip's size and a layout of its own
+                self.col_scroll.set_offset(point(px(-left_w), px(0.)));
+                self.col_align -= 1;
+                cx.notify();
+            }
+        }
         let entity = cx.entity();
         let mut strip = h_flex()
             .id("columns")
@@ -1400,6 +1419,9 @@ impl FolderView {
             let handle = self.col_scrolls.entry(dir.clone()).or_insert_with(UniformListScrollHandle::new).clone();
             let on_path = right.get(k + 1).map(|d| rf_core::history::display_name(d));
             strip = strip.child(static_column(("col-next", k).into(), dir.clone(), width, list, on_path, Some(handle), p, entity.clone()));
+        }
+        if tail > 0.0 {
+            strip = strip.child(div().w(px(tail)).flex_shrink_0().h_full());
         }
         strip.into_any_element()
     }
