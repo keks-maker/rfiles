@@ -2141,6 +2141,7 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
         };
+        let btns = cx.global::<crate::settings::Settings>().address_bar_buttons;
         let omnibar = h_flex()
             .id("omnibar")
             .flex_1()
@@ -2180,11 +2181,15 @@ impl Workspace {
             .child(div().flex_1().min_w_0().overflow_hidden().child(field))
             .children(suggestions.filter(|_| !searching))
             .children(chip)
-            .child(div().w(px(1.)).h(px(18.)).mx_1().bg(p.divider))
-            .child(mode_btn("omni-cmd", L::SquareChevronRight, self.palette.is_some(), "Command palette  (Ctrl+Shift+P)", cx, |this, window, cx| {
-                this.toggle_palette(window, cx)
-            }))
-            .child(mode_btn("omni-search", L::Search, searching, "Search  (Ctrl+F)", cx, |this, window, cx| this.enter_search(window, cx)))
+            .when(btns.command_palette || btns.search, |d| d.child(div().w(px(1.)).h(px(18.)).mx_1().bg(p.divider)))
+            .when(btns.command_palette, |d| {
+                d.child(mode_btn("omni-cmd", L::SquareChevronRight, self.palette.is_some(), "Command palette  (Ctrl+Shift+P)", cx, |this, window, cx| {
+                    this.toggle_palette(window, cx)
+                }))
+            })
+            .when(btns.search, |d| {
+                d.child(mode_btn("omni-search", L::Search, searching, "Search  (Ctrl+F)", cx, |this, window, cx| this.enter_search(window, cx)))
+            })
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.editing_address && !this.search_mode {
                     this.begin_address_edit(window, cx);
@@ -2214,7 +2219,7 @@ impl Workspace {
             .child(self.nav_button("up", L::ArrowUp, can_up, p, cx, |this, _, cx| this.with_tab(cx, |v, cx| v.up(cx))))
             .child(self.nav_button("refresh", L::RotateCw, true, p, cx, |this, _, cx| this.with_tab(cx, |v, cx| v.refresh(cx))))
             .child(omnibar)
-            .child(self.bar_toggle(
+            .when(btns.hidden_items, |d| d.child(self.bar_toggle(
                 "bar-hidden",
                 if show_hidden { L::Eye } else { L::EyeOff },
                 show_hidden,
@@ -2223,8 +2228,8 @@ impl Workspace {
                 p,
                 cx,
                 |this, _, cx| this.with_tab(cx, |v, cx| v.toggle_hidden(cx)),
-            ))
-            .child(self.bar_toggle(
+            )))
+            .when(btns.split_view, |d| d.child(self.bar_toggle(
                 "bar-split",
                 if split_vertical { L::Columns2 } else { L::Rows2 },
                 is_split,
@@ -2233,8 +2238,8 @@ impl Workspace {
                 p,
                 cx,
                 |this, window, cx| if this.tabs[this.active].right.is_some() { this.close_active_pane(window, cx) } else { this.toggle_dual_pane(window, cx) },
-            ))
-            .child(self.bar_toggle("bar-swap", L::ArrowLeftRight, false, is_split, t!("Swap panes"), p, cx, |this, window, cx| this.swap_panes(window, cx)))
+            )))
+            .when(btns.swap_panes, |d| d.child(self.bar_toggle("bar-swap", L::ArrowLeftRight, false, is_split, t!("Swap panes"), p, cx, |this, window, cx| this.swap_panes(window, cx))))
             .child(crate::status_center::render_button(&self.ops, p, cx))
     }
 

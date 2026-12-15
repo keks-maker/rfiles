@@ -5653,5 +5653,20 @@
  {
   "id": "6aa77b35",
   "en": "Swap panes"
+ },
+ {
+  "id": "f015496b",
+  "en": "Address bar buttons",
+  "new": true
+ },
+ {
+  "id": "d54729b1",
+  "en": "Command palette",
+  "new": true
+ },
+ {
+  "id": "51499304",
+  "en": "Split view",
+  "new": true
  }
 ]

@@ -279,6 +279,23 @@ pub enum WebSearch {
     Yandex,
 }
 
+/// Which buttons the navigation row shows. Shortcuts and commands work regardless.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AddressBarButtons {
+    pub command_palette: bool,
+    pub search: bool,
+    pub hidden_items: bool,
+    pub split_view: bool,
+    pub swap_panes: bool,
+}
+
+impl Default for AddressBarButtons {
+    fn default() -> Self {
+        Self { command_palette: true, search: true, hidden_items: false, split_view: false, swap_panes: false }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -289,6 +306,8 @@ pub struct Settings {
     /// Columns view: the current folder stands in the leftmost column; its parents are still
     /// there, to the left, reached by scrolling.
     pub columns_from_folder: bool,
+    /// Buttons shown in the navigation row.
+    pub address_bar_buttons: AddressBarButtons,
     pub show_hidden: bool,
     pub preview_open: bool,
     pub sidebar_open: bool,
@@ -461,6 +480,7 @@ impl Default for Settings {
             language: Lang::System,
             default_view: DefaultView::Adaptive,
             columns_from_folder: false,
+            address_bar_buttons: AddressBarButtons::default(),
             show_hidden: false,
             preview_open: true,
             sidebar_open: true,
