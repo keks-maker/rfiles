@@ -3807,6 +3807,7 @@ impl FolderView {
         let e = &self.entries[ei as usize];
         if self.picker {
             if e.is_dir() {
+                self.col_inner = self.view_mode == ViewMode::Columns;
                 self.navigate(Location::Path(path), cx);
             } else {
                 cx.emit(FolderEvent::Picked(vec![path]));
@@ -3820,7 +3821,8 @@ impl FolderView {
             if cx.global::<crate::settings::Settings>().open_folders_in_new_tab {
                 cx.emit(FolderEvent::OpenInNewTab(Location::Path(path)));
             } else {
-                self.col_inner = true;
+                // only the Columns view takes the flag back, so only it may set it
+                self.col_inner = self.view_mode == ViewMode::Columns;
                 self.navigate(Location::Path(path), cx);
             }
         } else {
