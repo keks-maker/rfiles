@@ -1327,6 +1327,7 @@ impl FolderView {
             }
             _ => next_dir.iter().cloned().collect(),
         };
+        let prev_shown = std::mem::take(&mut self.col_shown);
         self.col_shown = left.iter().chain(std::iter::once(&cur)).chain(right.iter()).cloned().collect();
         let ancestors: Vec<(PathBuf, String)> = (0..left.len())
             .map(|k| (left[k].clone(), rf_core::history::display_name(left.get(k + 1).unwrap_or(&cur))))
@@ -1345,8 +1346,8 @@ impl FolderView {
             self.col_align = 0;
             if self.col_anchor.take().is_some() {
                 self.col_scroll.set_offset(point(px(0.), px(0.)));
-                self.col_key = None;
             }
+            self.col_key = None;
         }
         if from_folder && keep.is_none() {
             let found = self.col_anchor.as_ref().and_then(|a| left.iter().position(|d| d == a));
@@ -1355,7 +1356,11 @@ impl FolderView {
                 None => {
                     a_idx = left.len().saturating_sub(1);
                     let new = left.last().cloned();
-                    if new != self.col_anchor {
+                    if self.col_anchor.is_some() && prev_shown.contains(&cur) {
+                        // moved inside the shown columns (e.g. left onto the anchor or above it): the
+                        // anchor follows, the strip is not aligned again, only the focus is brought into view
+                        self.col_anchor = new;
+                    } else if new != self.col_anchor {
                         self.col_anchor = new;
                         self.col_align = 4;
                         // freshly aligned: the anchor stays whole at the left edge, nothing scrolls into view
@@ -1370,12 +1375,16 @@ impl FolderView {
         // the strip (left/right navigation); up/down changes only next_dir and never scrolls.
         let key_changed = if from_folder { self.col_key.as_ref().map(|k| &k.0) != Some(&cur) } else { self.col_key.as_ref() != Some(&key) };
         if key_changed && (keep.is_some() || self.col_align == 0) {
-            self.col_key = Some(key);
+            if !from_folder || keep.is_some() {
+                self.col_key = Some(key.clone());
+            }
             if keep.is_none() {
                 if from_folder {
                     // the focused column is brought fully into view, as little as possible
                     let w = f32::from(self.col_scroll.bounds().size.width);
                     if w > 0.0 {
+                        // (without the strip's size nothing can be checked: the key stays, try again next frame)
+                        self.col_key = Some(key);
                         let l: f32 = left.iter().map(|d| self.miller_width(d)).sum();
                         let r = l + self.miller_width(&cur);
                         let off = -f32::from(self.col_scroll.offset().x);
