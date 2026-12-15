@@ -709,6 +709,10 @@ pub struct FolderView {
     /// Columns "from the folder": frames left in which the strip is put with the current folder
     /// at its left edge (needs the strip's size, known from the frame before).
     col_align: u8,
+    /// Columns "from the folder": the folder whose column stands at the strip's left edge (the
+    /// one that holds the opened folder as a row). It stays while the folder opened later is
+    /// inside it.
+    col_anchor: Option<PathBuf>,
     /// Columns view: widths the user set, per folder (for this session).
     miller_widths: std::collections::HashMap<PathBuf, f32>,
     /// The column edge in the hand: its folder, where the press was and the width then.
@@ -875,6 +879,7 @@ impl FolderView {
             col_scroll: ScrollHandle::new(),
             col_key: None,
             col_align: 0,
+            col_anchor: None,
             miller_widths: Default::default(),
             miller_drag: None,
             col_scrolls: Default::default(),
@@ -1331,26 +1336,40 @@ impl FolderView {
         }
         // "from the folder": only a new current folder moves the columns, so scrolling left to
         // the parents stays where the user put it
-        let key = (cur.clone(), if from_folder { None } else { next_dir.clone() });
-        if self.col_key.as_ref() != Some(&key) {
-            self.col_key = Some(key);
-            // (kept columns don't move sideways either)
-            if keep.is_none() {
-                if from_folder {
-                    self.col_align = 4;
-                } else {
-                    self.col_scroll.scroll_to_item(self.col_shown.len().saturating_sub(1));
+        // The column that holds the opened folder as a row goes to the left edge when a folder
+        // is opened from outside the shown columns; going on inside them leaves the strip where
+        // it is (the last column is only brought into view).
+        let mut a_idx = 0;
+        if from_folder && keep.is_none() {
+            let found = self.col_anchor.as_ref().and_then(|a| left.iter().position(|d| d == a));
+            match found {
+                Some(i) => a_idx = i,
+                None => {
+                    a_idx = left.len().saturating_sub(1);
+                    let new = left.last().cloned();
+                    if new != self.col_anchor {
+                        self.col_anchor = new;
+                        self.col_align = 4;
+                    }
                 }
             }
         }
+        let key = (cur.clone(), next_dir.clone());
+        if self.col_key.as_ref() != Some(&key) {
+            self.col_key = Some(key);
+            // (kept columns don't move sideways either)
+            if keep.is_none() && self.col_align == 0 {
+                self.col_scroll.scroll_to_item(self.col_shown.len().saturating_sub(1));
+            }
+        }
 
-        // "from the folder": the current folder's column goes to the strip's left edge. gpui
+        // "from the folder": the anchor column goes to the strip's left edge. gpui
         // can't scroll a child to the left edge, and without enough columns to its right the
         // strip couldn't be scrolled that far: a spacer fills what the columns lack.
         let mut tail = 0.0;
         if from_folder && keep.is_none() {
-            let left_w: f32 = left.iter().map(|d| self.miller_width(d)).sum();
-            let tail_w: f32 = std::iter::once(&cur).chain(right.iter()).map(|d| self.miller_width(d)).sum();
+            let left_w: f32 = left[..a_idx].iter().map(|d| self.miller_width(d)).sum();
+            let tail_w: f32 = left[a_idx..].iter().chain(std::iter::once(&cur)).chain(right.iter()).map(|d| self.miller_width(d)).sum();
             tail = (f32::from(self.col_scroll.bounds().size.width) - tail_w).max(0.0);
             if self.col_align > 0 {
                 // a few frames: the spacer needs the strip's size and a layout of its own
