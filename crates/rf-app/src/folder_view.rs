@@ -1355,6 +1355,8 @@ impl FolderView {
                     if new != self.col_anchor {
                         self.col_anchor = new;
                         self.col_align = 4;
+                        // freshly aligned: the anchor stays whole at the left edge, nothing scrolls into view
+                        self.col_key = Some((cur.clone(), next_dir.clone()));
                     }
                 }
             }
@@ -1365,7 +1367,9 @@ impl FolderView {
         if self.col_key.as_ref() != Some(&key) && (keep.is_some() || self.col_align == 0) {
             self.col_key = Some(key);
             if keep.is_none() {
-                self.col_scroll.scroll_to_item(self.col_shown.len().saturating_sub(1));
+                // "from the folder": only the opened folder's column is brought into view, not the preview behind it
+                let last = if from_folder { left.len() } else { self.col_shown.len().saturating_sub(1) };
+                self.col_scroll.scroll_to_item(last);
             }
         }
 
