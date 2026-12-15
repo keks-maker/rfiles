@@ -713,6 +713,12 @@ pub struct FolderView {
     /// one that holds the opened folder as a row). It stays while the folder opened later is
     /// inside it.
     col_anchor: Option<PathBuf>,
+    /// Set by navigation that happens inside the shown columns (left/right keys, a click on a
+    /// row in a column); every other way to a folder (sidebar, breadcrumb, address, back/forward…)
+    /// leaves it unset and aligns the columns again. Taken by `render_columns`.
+    col_inner: bool,
+    /// The current folder `render_columns` saw last, to tell a move from a re-render.
+    col_last_cur: Option<PathBuf>,
     /// Columns view: widths the user set, per folder (for this session).
     miller_widths: std::collections::HashMap<PathBuf, f32>,
     /// The column edge in the hand: its folder, where the press was and the width then.
@@ -880,6 +886,8 @@ impl FolderView {
             col_key: None,
             col_align: 0,
             col_anchor: None,
+            col_inner: false,
+            col_last_cur: None,
             miller_widths: Default::default(),
             miller_drag: None,
             col_scrolls: Default::default(),
@@ -1328,6 +1336,10 @@ impl FolderView {
             _ => next_dir.iter().cloned().collect(),
         };
         let prev_shown = std::mem::take(&mut self.col_shown);
+        let inner = std::mem::take(&mut self.col_inner);
+        let moved = self.col_last_cur.replace(cur.clone()).as_ref() != Some(&cur);
+        // a move that did not come from inside the shown columns aligns them again, even onto a column already shown
+        let external = from_folder && moved && !inner && self.col_anchor.is_some();
         self.col_shown = left.iter().chain(std::iter::once(&cur)).chain(right.iter()).cloned().collect();
         let ancestors: Vec<(PathBuf, String)> = (0..left.len())
             .map(|k| (left[k].clone(), rf_core::history::display_name(left.get(k + 1).unwrap_or(&cur))))
@@ -1348,19 +1360,20 @@ impl FolderView {
                 self.col_scroll.set_offset(point(px(0.), px(0.)));
             }
             self.col_key = None;
+            self.col_last_cur = None;
         }
         if from_folder && keep.is_none() {
-            let found = self.col_anchor.as_ref().and_then(|a| left.iter().position(|d| d == a));
+            let found = if external { None } else { self.col_anchor.as_ref().and_then(|a| left.iter().position(|d| d == a)) };
             match found {
                 Some(i) => a_idx = i,
                 None => {
                     a_idx = left.len().saturating_sub(1);
                     let new = left.last().cloned();
-                    if self.col_anchor.is_some() && prev_shown.contains(&cur) {
+                    if !external && self.col_anchor.is_some() && prev_shown.contains(&cur) {
                         // moved inside the shown columns (e.g. left onto the anchor or above it): the
                         // anchor follows, the strip is not aligned again, only the focus is brought into view
                         self.col_anchor = new;
-                    } else if new != self.col_anchor {
+                    } else if external || new != self.col_anchor {
                         self.col_anchor = new;
                         self.col_align = 4;
                         // freshly aligned: the anchor stays whole at the left edge, nothing scrolls into view
@@ -2015,6 +2028,7 @@ impl FolderView {
         if let Some(name) = self.location().path().and_then(|p| p.file_name()) {
             self.reselect = Some(name.to_string_lossy().into_owned());
         }
+        self.col_inner = true;
         self.up(cx);
     }
 
@@ -2052,6 +2066,7 @@ impl FolderView {
             if up_the_path {
                 self.reselect = origin;
             }
+            self.col_inner = true;
             self.navigate(Location::Path(path.clone()), cx);
             if !up_the_path {
                 self.mark_first_on_arrival(path);
@@ -2064,6 +2079,7 @@ impl FolderView {
             }
             if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
                 self.reselect = Some(name.to_string_lossy().into_owned());
+                self.col_inner = true;
                 self.navigate(Location::Path(dir.to_path_buf()), cx);
             }
         }
@@ -3804,6 +3820,7 @@ impl FolderView {
             if cx.global::<crate::settings::Settings>().open_folders_in_new_tab {
                 cx.emit(FolderEvent::OpenInNewTab(Location::Path(path)));
             } else {
+                self.col_inner = true;
                 self.navigate(Location::Path(path), cx);
             }
         } else {
