@@ -1335,11 +1335,16 @@ impl FolderView {
             self.ensure_column(d.clone(), cx);
         }
         // "from the folder": only a new current folder moves the columns, so scrolling left to
-        // the parents stays where the user put it
-        // The column that holds the opened folder as a row goes to the left edge when a folder
+        // the parents stays where the user put it. The column that holds the opened folder as a row goes to the left edge when a folder
         // is opened from outside the shown columns; going on inside them leaves the strip where
         // it is (the last column is only brought into view).
         let mut a_idx = 0;
+        if !from_folder && self.col_anchor.take().is_some() {
+            // switched off: drop the leftover offset and alignment, the old behaviour applies
+            self.col_align = 0;
+            self.col_scroll.set_offset(point(px(0.), px(0.)));
+            self.col_key = None;
+        }
         if from_folder && keep.is_none() {
             let found = self.col_anchor.as_ref().and_then(|a| left.iter().position(|d| d == a));
             match found {
@@ -1355,10 +1360,11 @@ impl FolderView {
             }
         }
         let key = (cur.clone(), next_dir.clone());
-        if self.col_key.as_ref() != Some(&key) {
+        // (while aligning, the key stays: the last column is brought into view afterwards;
+        // kept columns don't move sideways either)
+        if self.col_key.as_ref() != Some(&key) && (keep.is_some() || self.col_align == 0) {
             self.col_key = Some(key);
-            // (kept columns don't move sideways either)
-            if keep.is_none() && self.col_align == 0 {
+            if keep.is_none() {
                 self.col_scroll.scroll_to_item(self.col_shown.len().saturating_sub(1));
             }
         }
